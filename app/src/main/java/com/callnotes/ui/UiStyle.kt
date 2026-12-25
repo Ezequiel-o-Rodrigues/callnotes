@@ -14,13 +14,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 internal object UiStyle {
-    val background = Color.rgb(247, 249, 248)
+    val background = Color.rgb(246, 248, 252)
     val surface = Color.WHITE
-    val primary = Color.rgb(30, 111, 97)
-    val primarySoft = Color.rgb(229, 242, 238)
-    val text = Color.rgb(35, 48, 47)
-    val secondaryText = Color.rgb(95, 111, 107)
-    val border = Color.rgb(227, 234, 231)
+    val primary = Color.rgb(37, 99, 180)
+    val primarySoft = Color.rgb(231, 240, 252)
+    val text = Color.rgb(31, 42, 58)
+    val secondaryText = Color.rgb(92, 108, 128)
+    val border = Color.rgb(224, 231, 240)
     val warning = Color.rgb(165, 104, 35)
     val warningSoft = Color.rgb(250, 241, 222)
     val danger = Color.rgb(167, 69, 69)

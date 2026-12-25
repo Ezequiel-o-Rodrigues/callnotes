@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
 
         content.addView(
             UiStyle.run { text("Ações rápidas", 18f, text, bold = true) }
-                .withMargins(top = 4, bottom = -10)
+                .withMargins(top = 4, bottom = 8)
         )
         content.addView(UiStyle.run {
             button("Sincronizar agora", primaryButton = true, action = ::syncNow)
@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
 
         content.addView(
             UiStyle.run { text("Últimas ligações", 20f, text, bold = true) }
-                .withMargins(top = 12, bottom = -8)
+                .withMargins(top = 12, bottom = 8)
         )
         history = UiStyle.run { column() }
         content.addView(history.withMargins())
