@@ -6,17 +6,16 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -25,17 +24,23 @@ import androidx.work.WorkManager
 import com.callnotes.data.CallNotesDatabase
 import com.callnotes.data.CallWithDemand
 import com.callnotes.data.SettingsRepository
+import com.callnotes.ui.UiStyle.withMargins
 import com.callnotes.worker.CallScanWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.collect
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     private lateinit var content: LinearLayout
+    private lateinit var history: LinearLayout
+    private lateinit var todayCount: TextView
+    private lateinit var appointmentCount: TextView
+
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) saveRecordingsFolder(result.data)
@@ -43,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiStyle.applyWindowStyle(this)
         renderShell()
         observeCalls()
     }
@@ -56,39 +62,80 @@ class MainActivity : ComponentActivity() {
             SettingsRepository(this).setRecordingsTreeUri(uri.toString())
             Toast.makeText(this, "Pasta de gravações salva.", Toast.LENGTH_SHORT).show()
         } catch (error: SecurityException) {
-            Toast.makeText(this, "Não foi possível manter o acesso à pasta: ${error.message}", Toast.LENGTH_LONG)
-                .show()
+            Toast.makeText(
+                this,
+                "Não foi possível manter o acesso à pasta: ${error.message}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
     private fun renderShell() {
-        val scrollView = ScrollView(this)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+        val scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(UiStyle.background)
         }
+        content = UiStyle.run { column(20) }
         scrollView.addView(content)
         setContentView(scrollView)
 
-        content.addView(TextView(this).apply {
-            text = "Demandas de ligações"
-            textSize = 24f
+        content.addView(
+            UiStyle.run { text("CALLNOTES  ·  ASSISTENTE DE CAMPO", 12f, primary, bold = true) }
+                .withMargins(top = 8, bottom = 12)
+        )
+
+        val hero = UiStyle.run {
+            column(22).apply {
+                gravity = Gravity.CENTER
+                background = rounded(primarySoft, radius = 24)
+                addView(text("Suas ligações,\norganizadas.", 28f, text, bold = true)
+                    .withMargins(bottom = 10))
+                addView(text(
+                    "Acompanhe atendimentos, agendamentos e próximos passos em um só lugar.",
+                    15f,
+                    secondaryText
+                ))
+            }
+        }
+        content.addView(hero.withMargins(bottom = 4))
+
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        stats.addView(
+            statCard("HOJE", "0", "ligações", true),
+            LinearLayout.LayoutParams(0, UiStyle.run { dp(108) }, 1f).apply {
+                marginEnd = UiStyle.run { dp(6) }
+            }
+        )
+        stats.addView(
+            statCard("AGENDADOS", "0", "atendimentos", false),
+            LinearLayout.LayoutParams(0, UiStyle.run { dp(108) }, 1f).apply {
+                marginStart = UiStyle.run { dp(6) }
+            }
+        )
+        content.addView(stats)
+
+        content.addView(
+            UiStyle.run { text("Ações rápidas", 18f, text, bold = true) }
+                .withMargins(top = 4, bottom = -10)
+        )
+        content.addView(UiStyle.run {
+            button("Sincronizar agora", primaryButton = true, action = ::syncNow)
+        }.withMargins(bottom = 8))
+        content.addView(UiStyle.run {
+            button("Escolher pasta de gravações", action = ::chooseRecordingsFolder)
+        }.withMargins(bottom = 8))
+        content.addView(UiStyle.run {
+            button("Configurações", outlined = true) {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
         })
-        content.addView(TextView(this).apply {
-            text = "As gravações são lidas da pasta escolhida. O processamento requer internet e suas chaves de API."
-            textSize = 14f
-            setPadding(0, 8, 0, 16)
-        })
-        content.addView(actionButton("Sincronizar agora", ::syncNow))
-        content.addView(actionButton("Escolher pasta de gravações", ::chooseRecordingsFolder))
-        content.addView(actionButton("Configurações e chaves de API") {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        })
-        content.addView(TextView(this).apply {
-            text = "Histórico"
-            textSize = 20f
-            setPadding(0, 24, 0, 12)
-        })
+
+        content.addView(
+            UiStyle.run { text("Últimas ligações", 20f, text, bold = true) }
+                .withMargins(top = 12, bottom = -8)
+        )
+        history = UiStyle.run { column() }
+        content.addView(history.withMargins())
     }
 
     private fun observeCalls() {
@@ -103,13 +150,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun renderCalls(calls: List<CallWithDemand>) {
-        while (content.childCount > HISTORY_HEADER_INDEX + 1) {
-            content.removeViewAt(content.childCount - 1)
-        }
+        history.removeAllViews()
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        todayCount.text = calls.count { it.call.recordedAt in start until end }.toString()
+        appointmentCount.text = calls.count {
+            it.demand?.scheduled == true && it.demand.discarded.not()
+        }.toString()
+
         if (calls.isEmpty()) {
-            content.addView(TextView(this).apply {
-                text = "Nenhuma ligação encontrada. Escolha a pasta de gravações e toque em Sincronizar agora."
-            })
+            val empty = UiStyle.run {
+                column(22).apply {
+                    gravity = Gravity.CENTER
+                    background = rounded(surface, 22, border)
+                    addView(text("Tudo tranquilo por aqui", 17f, text, bold = true))
+                    addView(text(
+                        "Suas ligações processadas vão aparecer aqui.",
+                        14f,
+                        secondaryText
+                    ).withMargins(top = 8))
+                }
+            }
+            history.addView(empty.withMargins(bottom = 12))
         } else {
             calls.forEach(::addCallRow)
         }
@@ -118,43 +182,79 @@ class MainActivity : ComponentActivity() {
     private fun addCallRow(item: CallWithDemand) {
         val call = item.call
         val demand = item.demand
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16, 12, 16, 12)
-            setBackgroundColor(0xFFF1F3F4.toInt())
+        val card = UiStyle.run {
+            column(18).apply {
+                gravity = Gravity.CENTER
+                background = rounded(surface, 22, border)
+            }
         }
-        val details = listOfNotNull(
-            formatDate(call.recordedAt),
-            demand?.customerName,
-            demand?.serviceDate?.let { date ->
-                listOfNotNull(date, demand.serviceTime).joinToString(" ")
-            },
-            demand?.demand,
-            demand?.summary,
-            demand?.discardReason?.let { "Descarte: $it" },
-            "Telefone: ${call.phoneNumber ?: "não identificado"}",
-            "Status: ${statusLabel(call.status)}",
-            call.errorMessage?.let { "Erro: $it" }
-        )
-        card.addView(TextView(this).apply {
-            text = details.joinToString("\n")
-            textSize = 15f
-        })
-        card.addView(actionButton("Editar telefone") {
-            editPhoneNumber(call.id, call.phoneNumber)
-        })
-        content.addView(card, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = 12
-        })
+        card.addView(UiStyle.run { text(formatDate(call.recordedAt), 13f, secondaryText) })
+        card.addView(UiStyle.run {
+            text(
+                demand?.customerName ?: demand?.demand ?: call.fileName,
+                18f,
+                text,
+                bold = true
+            )
+        }.withMargins(top = 8))
+
+        demand?.serviceDate?.let { date ->
+            val appointment = listOfNotNull(date, demand.serviceTime).joinToString(" · ")
+            card.addView(UiStyle.run { text(appointment, 14f, primary, bold = true) }
+                .withMargins(top = 6))
+        }
+        demand?.demand?.takeIf(String::isNotBlank)?.let { value ->
+            card.addView(UiStyle.run { text(value, 15f, text) }.withMargins(top = 10))
+        }
+        demand?.summary?.takeIf(String::isNotBlank)?.let { value ->
+            card.addView(UiStyle.run { text(value, 14f, secondaryText) }.withMargins(top = 6))
+        }
+        demand?.discardReason?.let { value ->
+            card.addView(UiStyle.run { text("Motivo do descarte: $value", 13f, danger) }
+                .withMargins(top = 8))
+        }
+        card.addView(UiStyle.run {
+            text("Telefone  ·  ${call.phoneNumber ?: "não identificado"}", 13f, secondaryText)
+        }.withMargins(top = 8))
+
+        val status = statusLabel(call.status)
+        card.addView(UiStyle.run {
+            text(status.first, 12f, status.second, bold = true).apply {
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                background = rounded(status.third, 20)
+            }
+        }.withMargins(width = ViewGroup.LayoutParams.WRAP_CONTENT, top = 12))
+        call.errorMessage?.let { message ->
+            card.addView(UiStyle.run { text(message, 13f, danger) }.withMargins(top = 8))
+        }
+        card.addView(UiStyle.run {
+            button("Editar telefone") { editPhoneNumber(call.id, call.phoneNumber) }
+        }.withMargins(top = 12))
+        history.addView(card.withMargins(bottom = 12))
+    }
+
+    private fun statCard(label: String, value: String, caption: String, first: Boolean): LinearLayout {
+        val card = UiStyle.run {
+            column(14).apply {
+                gravity = Gravity.CENTER
+                background = rounded(surface, 20, border)
+            }
+        }
+        if (first) todayCount = UiStyle.run { text(value, 25f, primary, bold = true) }
+        else appointmentCount = UiStyle.run { text(value, 25f, primary, bold = true) }
+        card.addView(UiStyle.run { text(label, 10f, secondaryText, bold = true) })
+        card.addView((if (first) todayCount else appointmentCount).withMargins(top = 5))
+        card.addView(UiStyle.run { text(caption, 12f, secondaryText) }.withMargins(top = 2))
+        return card
     }
 
     private fun syncNow() {
         if (SettingsRepository(this).getSettings().recordingsTreeUri.isNullOrBlank()) {
-            Toast.makeText(this, "Escolha a pasta de gravações antes de sincronizar.", Toast.LENGTH_LONG)
-                .show()
+            Toast.makeText(
+                this,
+                "Escolha a pasta de gravações antes de sincronizar.",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
         val request = OneTimeWorkRequestBuilder<CallScanWorker>()
@@ -181,6 +281,10 @@ class MainActivity : ComponentActivity() {
             hint = "Telefone (opcional)"
             setText(currentNumber.orEmpty())
             inputType = android.text.InputType.TYPE_CLASS_PHONE
+            gravity = Gravity.CENTER
+            setPadding(UiStyle.run { dp(16) }, UiStyle.run { dp(12) },
+                UiStyle.run { dp(16) }, UiStyle.run { dp(12) })
+            background = UiStyle.run { rounded(background, 14, border) }
         }
         AlertDialog.Builder(this)
             .setTitle("Editar telefone")
@@ -199,31 +303,20 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun actionButton(label: String, action: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setOnClickListener { action() }
-        }
-
     private fun formatDate(epochMs: Long): String =
-        DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+        DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm")
             .withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(epochMs))
 
-    private fun statusLabel(status: String): String = when (status) {
-        "DISCOVERED" -> "Encontrada"
-        "WAITING_FOR_STABILITY" -> "Aguardando fim da gravação"
-        "FILTERED_SHORT" -> "Descartada: menos de 10 segundos"
-        "TRANSCRIBING" -> "Transcrevendo"
-        "CLASSIFYING" -> "Analisando"
-        "COMPLETED" -> "Processada"
-        "DISCARDED" -> "Descartada"
-        "FAILED" -> "Falha (tente sincronizar novamente)"
-        else -> status
-    }
-
-    companion object {
-        private const val HISTORY_HEADER_INDEX = 5
+    private fun statusLabel(status: String): Triple<String, Int, Int> = when (status) {
+        "DISCOVERED" -> Triple("Encontrada", UiStyle.warning, UiStyle.warningSoft)
+        "WAITING_FOR_STABILITY" -> Triple("Aguardando gravação", UiStyle.warning, UiStyle.warningSoft)
+        "FILTERED_SHORT" -> Triple("Menos de 10 segundos", UiStyle.danger, UiStyle.dangerSoft)
+        "TRANSCRIBING" -> Triple("Transcrevendo", UiStyle.primary, UiStyle.primarySoft)
+        "CLASSIFYING" -> Triple("Analisando", UiStyle.primary, UiStyle.primarySoft)
+        "COMPLETED" -> Triple("Processada", UiStyle.success, UiStyle.successSoft)
+        "DISCARDED" -> Triple("Descartada", UiStyle.secondaryText, UiStyle.background)
+        "FAILED" -> Triple("Falha · tente sincronizar", UiStyle.danger, UiStyle.dangerSoft)
+        else -> Triple(status, UiStyle.secondaryText, UiStyle.background)
     }
 }
